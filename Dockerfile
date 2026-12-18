@@ -53,13 +53,13 @@ VOLUME ["/data"]
 
 ENV NODE_ENV=production \
     DATA_DIR=/data \
-    PORT=8080 \
+    PORT=9090 \
     LOG_LEVEL=info \
     TZ=Europe/Berlin
 
-EXPOSE 8080 8008
+EXPOSE 9090 8008
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD curl -fsS "http://127.0.0.1:${PORT:-8080}/api/health" > /dev/null || exit 1
+  CMD curl -fsS "http://127.0.0.1:${PORT:-9090}/api/health" > /dev/null || exit 1
 
 CMD ["node", "dist/index.js"]

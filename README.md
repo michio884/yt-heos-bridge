@@ -33,7 +33,7 @@ The bridge advertises itself on your local network as a YouTube Cast receiver vi
 
 3. Open the Web UI in your browser:
    ```text
-   http://<HOST-IP>:8080
+   http://<HOST-IP>:9090
    ```
 
 > **Why `network_mode: host`?**  
@@ -90,7 +90,7 @@ All configuration and runtime data is stored in the mounted `./data:/data` volum
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `PORT` | `8080` | HTTP port for the Web UI and audio streaming server |
+| `PORT` | `9090` | HTTP port for the Web UI and audio streaming server |
 | `DIAL_PORT` | `8008` | Port for the DIAL discovery server |
 | `PUBLIC_HOST_IP` | *(auto)* | Overrides the auto-detected host IP for HEOS stream URLs and DIAL binding |
 | `LOG_LEVEL` | `info` | Backend log level (`debug`, `info`, `warn`, `error`) |

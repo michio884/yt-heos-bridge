@@ -54,7 +54,7 @@ export function detectLocalIps(): string[] {
 }
 
 export function getDefaultConfig(): BridgeConfig {
-  const envPort = Number.parseInt(process.env.PORT ?? '8080', 10);
+  const envPort = Number.parseInt(process.env.PORT ?? '9090', 10);
   const envDialPort = Number.parseInt(process.env.DIAL_PORT ?? '8008', 10);
   const envLog = (process.env.LOG_LEVEL ?? 'info').toLowerCase();
   const level: LogLevel =
@@ -82,7 +82,7 @@ export function getDefaultConfig(): BridgeConfig {
       enableAutoplayOnConnect: true,
     },
     network: {
-      httpPort: Number.isFinite(envPort) ? envPort : 8080,
+      httpPort: Number.isFinite(envPort) ? envPort : 9090,
       publicHostIp: process.env.PUBLIC_HOST_IP ?? '',
     },
     logging: {

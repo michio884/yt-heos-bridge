@@ -43,7 +43,7 @@ export function NetworkConfig({ config, status, onConfigSaved, onNotify }: Props
         },
         network: {
           publicHostIp: publicHostIp.trim(),
-          httpPort: Number(httpPort) || 8080,
+          httpPort: Number(httpPort) || 9090,
         },
         logging: {
           level: logLevel,
