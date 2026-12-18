@@ -227,11 +227,12 @@ export class BridgeController extends EventEmitter {
       }
     }
 
-    // Restart Cast Receiver if deviceName, dialPort, or autoplay changed
+    // Restart Cast Receiver if deviceName, dialPort, autoplay, or publicHostIp changed
     if (
       previous.cast.deviceName !== current.cast.deviceName ||
       previous.cast.dialPort !== current.cast.dialPort ||
-      previous.cast.enableAutoplayOnConnect !== current.cast.enableAutoplayOnConnect
+      previous.cast.enableAutoplayOnConnect !== current.cast.enableAutoplayOnConnect ||
+      previous.network.publicHostIp !== current.network.publicHostIp
     ) {
       await this.castManager.restart();
     }

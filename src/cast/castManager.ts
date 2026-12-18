@@ -89,6 +89,8 @@ export class CastManager extends EventEmitter {
       `Starte YouTube Cast Receiver "${cfg.cast.deviceName}" (DIAL Port ${cfg.cast.dialPort})...`,
     );
 
+    const bindAddress = cfg.network.publicHostIp || undefined;
+
     const receiver = new YouTubeCastReceiver(this.player, {
       device: {
         name: cfg.cast.deviceName,
@@ -98,6 +100,7 @@ export class CastManager extends EventEmitter {
       },
       dial: {
         port: cfg.cast.dialPort,
+        ...(bindAddress ? { bindToAddresses: [bindAddress] } : {}),
       },
       app: {
         enableAutoplayOnConnect: cfg.cast.enableAutoplayOnConnect,
