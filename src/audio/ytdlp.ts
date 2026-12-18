@@ -13,6 +13,7 @@ export interface ResolvedTrack {
   duration: number;
   streamUrl: string;
   userAgent?: string;
+  httpHeaders?: Record<string, string>;
   resolvedAt: number;
 }
 
@@ -145,6 +146,28 @@ export class YtDlpService {
     this.cache.clear();
   }
 
+  invalidateTrack(videoId: string): void {
+    this.cache.delete(videoId);
+  }
+
+  buildDownloadPipeArgs(videoId: string): string[] {
+    const url = `https://music.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+    const args = [
+      '--no-playlist',
+      '--no-warnings',
+      '--no-check-certificates',
+      '-f',
+      'bestaudio/best',
+      '-o',
+      '-',
+    ];
+    if (this.configStore.hasCookies()) {
+      args.push('--cookies', this.configStore.getCookiesPath());
+    }
+    args.push(url);
+    return args;
+  }
+
   getCached(videoId: string): ResolvedTrack | null {
     const entry = this.cache.get(videoId);
     if (!entry) return null;
@@ -197,7 +220,7 @@ export class YtDlpService {
       '--no-warnings',
       '--no-check-certificates',
       '-f',
-      'bestaudio/best',
+      'bestaudio[protocol=https]/bestaudio[protocol=http]/bestaudio/best',
       '--dump-single-json',
     ];
 
@@ -267,6 +290,7 @@ export class YtDlpService {
       duration,
       streamUrl,
       userAgent,
+      httpHeaders,
       resolvedAt: Date.now(),
     };
 

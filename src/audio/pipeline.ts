@@ -19,7 +19,7 @@ export class AudioPipeline extends EventEmitter {
     this.logger = logger;
     this.ytdlp = new YtDlpService(configStore, logger);
     this.standard = new StandardStream(logger);
-    this.continuous = new ContinuousStream(logger);
+    this.continuous = new ContinuousStream(logger, this.ytdlp);
 
     const cfg = this.configStore.get();
     this.continuous.configure(cfg.audio.codec, cfg.heos.idleTimeoutMinutes);

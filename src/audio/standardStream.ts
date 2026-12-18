@@ -106,6 +106,15 @@ export class StandardStream extends EventEmitter {
       args.push('-user_agent', session.track.userAgent);
     }
 
+    if (session.track.httpHeaders) {
+      const headerLines = Object.entries(session.track.httpHeaders)
+        .filter(([k, v]) => k.toLowerCase() !== 'user-agent' && typeof v === 'string' && v.length > 0)
+        .map(([k, v]) => `${k}: ${v}`);
+      if (headerLines.length > 0) {
+        args.push('-headers', headerLines.join('\r\n') + '\r\n');
+      }
+    }
+
     if (session.startSeconds > 0.5) {
       args.push('-ss', session.startSeconds.toFixed(2));
     }

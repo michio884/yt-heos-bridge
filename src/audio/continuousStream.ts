@@ -1,9 +1,8 @@
 import {
   spawn,
-  type ChildProcessByStdio,
+  type ChildProcess,
   type ChildProcessWithoutNullStreams,
 } from 'child_process';
-import type { Readable } from 'stream';
 import { EventEmitter } from 'events';
 import type { Request, Response } from 'express';
 import type { AudioCodec } from '../config/configStore.js';
@@ -16,7 +15,7 @@ import {
   PCM_SAMPLE_RATE,
   PCM_TICK_MS,
 } from './codecs.js';
-import type { ResolvedTrack } from './ytdlp.js';
+import type { ResolvedTrack, YtDlpService } from './ytdlp.js';
 
 const SILENCE_CHUNK = Buffer.alloc(PCM_CHUNK_BYTES);
 const HIGH_WATER_BYTES = PCM_BYTES_PER_SECOND * 2; // 2s PCM buffer
@@ -24,8 +23,18 @@ const LOW_WATER_BYTES = PCM_BYTES_PER_SECOND * 1; // 1s PCM buffer
 
 type MixerState = 'idle' | 'playing' | 'paused';
 
+function buildFfmpegHeaderArg(headers?: Record<string, string>): string | null {
+  if (!headers) return null;
+  const lines = Object.entries(headers)
+    .filter(([k, v]) => k.toLowerCase() !== 'user-agent' && typeof v === 'string' && v.length > 0)
+    .map(([k, v]) => `${k}: ${v}`);
+  if (lines.length === 0) return null;
+  return lines.join('\r\n') + '\r\n';
+}
+
 export class ContinuousStream extends EventEmitter {
   private readonly logger: AppLogger;
+  private readonly ytdlp: YtDlpService;
   private codec: AudioCodec = 'flac';
   private idleTimeoutMinutes = 5;
 
@@ -33,10 +42,12 @@ export class ContinuousStream extends EventEmitter {
   private streamActive = false;
   private sessionId = '';
 
-  // Decoder (short-lived per track)
-  private decoder: ChildProcessByStdio<null, Readable, Readable> | null = null;
+  // Decoder (short-lived per track; optionally fed by yt-dlp pipe fallback)
+  private decoder: ChildProcess | null = null;
+  private ytdlpFeeder: ChildProcess | null = null;
   private decoderEnded = false;
   private decoderPaused = false;
+  private decoderBytesProduced = 0;
   private currentVideoId: string | null = null;
   private trackEndNotified = false;
 
@@ -55,9 +66,10 @@ export class ContinuousStream extends EventEmitter {
   // Idle timeout timer
   private idleTimer: NodeJS.Timeout | null = null;
 
-  constructor(logger: AppLogger) {
+  constructor(logger: AppLogger, ytdlp: YtDlpService) {
     super();
     this.logger = logger;
+    this.ytdlp = ytdlp;
   }
 
   configure(codec: AudioCodec, idleTimeoutMinutes: number): void {
@@ -113,6 +125,7 @@ export class ContinuousStream extends EventEmitter {
     this.currentVideoId = track.videoId;
     this.decoderEnded = false;
     this.decoderPaused = false;
+    this.decoderBytesProduced = 0;
     this.trackEndNotified = false;
     this.mixerState = 'playing';
 
@@ -121,6 +134,10 @@ export class ContinuousStream extends EventEmitter {
     }
     this.startPacer();
 
+    this.spawnDirectDecoder(track, startSeconds);
+  }
+
+  private spawnDirectDecoder(track: ResolvedTrack, startSeconds: number): void {
     const args: string[] = [
       '-hide_banner',
       '-loglevel',
@@ -135,6 +152,11 @@ export class ContinuousStream extends EventEmitter {
 
     if (track.userAgent) {
       args.push('-user_agent', track.userAgent);
+    }
+
+    const headerStr = buildFfmpegHeaderArg(track.httpHeaders);
+    if (headerStr) {
+      args.push('-headers', headerStr);
     }
 
     if (startSeconds > 0.5) {
@@ -161,9 +183,11 @@ export class ContinuousStream extends EventEmitter {
 
     const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
     this.decoder = proc;
+    const stderrLines: string[] = [];
 
     proc.stdout.on('data', (chunk: Buffer) => {
       if (this.decoder !== proc) return;
+      this.decoderBytesProduced += chunk.length;
       this.pcmChunks.push(chunk);
       this.pcmBufferedBytes += chunk.length;
       if (!this.decoderPaused && this.pcmBufferedBytes >= HIGH_WATER_BYTES) {
@@ -175,6 +199,8 @@ export class ContinuousStream extends EventEmitter {
     proc.stderr.on('data', (chunk: Buffer) => {
       const msg = chunk.toString('utf-8').trim();
       if (msg) {
+        stderrLines.push(msg);
+        if (stderrLines.length > 6) stderrLines.shift();
         this.logger.debug('ffmpeg/Decoder', msg);
       }
     });
@@ -188,15 +214,144 @@ export class ContinuousStream extends EventEmitter {
     proc.on('close', (code) => {
       if (this.decoder !== proc) return;
       this.decoder = null;
+
+      // If ffmpeg failed quickly before producing audio (e.g. HTTP 403 / SABR / manifest issue),
+      // automatically retry via yt-dlp stdout pipe into ffmpeg!
+      const failedEarly = (code !== 0 || this.decoderBytesProduced < PCM_BYTES_PER_SECOND) &&
+        this.decoderBytesProduced < PCM_BYTES_PER_SECOND * 2;
+
+      if (failedEarly && this.currentVideoId === track.videoId && this.mixerState !== 'idle') {
+        const reason = stderrLines.join(' | ') || `Exit-Code ${code}`;
+        this.logger.warn(
+          'Audio/Continuous',
+          `Direkt-Stream für "${track.title}" fehlgeschlagen (${reason}) — wechsle automatisch auf yt-dlp-Pipe-Fallback`,
+        );
+        this.ytdlp.invalidateTrack(track.videoId);
+        this.spawnYtDlpPipeDecoder(track, startSeconds);
+        return;
+      }
+
       this.decoderEnded = true;
       this.logger.debug('Audio/Continuous', `Decoder beendet (Code ${code}) für ${track.videoId}`);
+    });
+  }
+
+  private spawnYtDlpPipeDecoder(track: ResolvedTrack, startSeconds: number): void {
+    const ytdlpBin = this.ytdlp.getBinaryPath();
+    const ytdlpArgs = this.ytdlp.buildDownloadPipeArgs(track.videoId);
+
+    const ffmpegArgs: string[] = [
+      '-hide_banner',
+      '-loglevel',
+      'warning',
+      '-i',
+      'pipe:0',
+    ];
+    if (startSeconds > 0.5) {
+      ffmpegArgs.push('-ss', startSeconds.toFixed(2));
+    }
+    ffmpegArgs.push(
+      '-vn',
+      '-f',
+      's16le',
+      '-ar',
+      String(PCM_SAMPLE_RATE),
+      '-ac',
+      String(PCM_CHANNELS),
+      'pipe:1',
+    );
+
+    this.logger.info(
+      'Audio/Continuous',
+      `Starte yt-dlp-Pipe-Fallback für "${track.title}" ab ${startSeconds.toFixed(1)}s`,
+    );
+
+    const feeder = spawn(ytdlpBin, ytdlpArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = spawn('ffmpeg', ffmpegArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
+
+    this.ytdlpFeeder = feeder;
+    this.decoder = proc;
+    this.decoderPaused = false;
+    const stderrLines: string[] = [];
+
+    feeder.stdout.pipe(proc.stdin);
+
+    proc.stdin.on('error', () => {
+      // ignore EPIPE when decoder is killed on skip/stop
+    });
+
+    feeder.stderr.on('data', (chunk: Buffer) => {
+      const msg = chunk.toString('utf-8').trim();
+      if (msg) {
+        stderrLines.push(`yt-dlp: ${msg}`);
+        if (stderrLines.length > 6) stderrLines.shift();
+        this.logger.debug('yt-dlp/Pipe', msg);
+      }
+    });
+
+    feeder.on('error', (err) => {
+      if (this.ytdlpFeeder !== feeder) return;
+      this.logger.error('Audio/Continuous', `yt-dlp-Pipe-Fehler: ${err.message}`);
+    });
+
+    feeder.on('close', () => {
+      if (this.ytdlpFeeder === feeder) {
+        this.ytdlpFeeder = null;
+      }
+    });
+
+    proc.stdout.on('data', (chunk: Buffer) => {
+      if (this.decoder !== proc) return;
+      this.decoderBytesProduced += chunk.length;
+      this.pcmChunks.push(chunk);
+      this.pcmBufferedBytes += chunk.length;
+      if (!this.decoderPaused && this.pcmBufferedBytes >= HIGH_WATER_BYTES) {
+        this.decoderPaused = true;
+        proc.stdout.pause();
+      }
+    });
+
+    proc.stderr.on('data', (chunk: Buffer) => {
+      const msg = chunk.toString('utf-8').trim();
+      if (msg) {
+        stderrLines.push(`ffmpeg: ${msg}`);
+        if (stderrLines.length > 6) stderrLines.shift();
+        this.logger.debug('ffmpeg/PipeDecoder', msg);
+      }
+    });
+
+    proc.on('error', (err) => {
+      if (this.decoder !== proc) return;
+      this.logger.error('Audio/Continuous', `Pipe-Decoder-Fehler: ${err.message}`);
+      this.decoderEnded = true;
+    });
+
+    proc.on('close', (code) => {
+      if (this.decoder !== proc) return;
+      this.decoder = null;
+      if (this.ytdlpFeeder === feeder) {
+        try {
+          feeder.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+        this.ytdlpFeeder = null;
+      }
+      if (code !== 0 && this.decoderBytesProduced < PCM_BYTES_PER_SECOND) {
+        this.logger.error(
+          'Audio/Continuous',
+          `yt-dlp-Pipe-Fallback für "${track.title}" fehlgeschlagen (Code ${code}): ${stderrLines.join(' | ')}`,
+        );
+      }
+      this.decoderEnded = true;
+      this.logger.debug('Audio/Continuous', `Pipe-Decoder beendet (Code ${code}) für ${track.videoId}`);
     });
   }
 
   pause(): void {
     if (this.mixerState === 'playing') {
       this.mixerState = 'paused';
-      if (this.decoder && !this.decoderPaused) {
+      if (this.decoder?.stdout && !this.decoderPaused) {
         this.decoderPaused = true;
         this.decoder.stdout.pause();
       }
@@ -209,7 +364,7 @@ export class ContinuousStream extends EventEmitter {
     if (this.mixerState === 'paused') {
       this.clearIdleTimer();
       this.mixerState = 'playing';
-      if (this.decoder && this.decoderPaused && this.pcmBufferedBytes < HIGH_WATER_BYTES) {
+      if (this.decoder?.stdout && this.decoderPaused && this.pcmBufferedBytes < HIGH_WATER_BYTES) {
         this.decoderPaused = false;
         this.decoder.stdout.resume();
       }
@@ -338,7 +493,6 @@ export class ContinuousStream extends EventEmitter {
         return;
       }
       const now = process.hrtime.bigint();
-      // Catch up at most 3 ticks if event loop paused briefly
       let iterations = 0;
       while (now >= this.nextTickNs && iterations < 3) {
         this.pumpPcmChunk();
@@ -376,7 +530,7 @@ export class ContinuousStream extends EventEmitter {
 
     if (this.pcmBufferedBytes >= PCM_CHUNK_BYTES) {
       const out = this.shiftPcmBytes(PCM_CHUNK_BYTES);
-      if (this.decoder && this.decoderPaused && this.pcmBufferedBytes <= LOW_WATER_BYTES) {
+      if (this.decoder?.stdout && this.decoderPaused && this.pcmBufferedBytes <= LOW_WATER_BYTES) {
         this.decoderPaused = false;
         this.decoder.stdout.resume();
       }
@@ -434,6 +588,14 @@ export class ContinuousStream extends EventEmitter {
   }
 
   private killDecoder(): void {
+    if (this.ytdlpFeeder) {
+      try {
+        this.ytdlpFeeder.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      this.ytdlpFeeder = null;
+    }
     if (this.decoder) {
       try {
         this.decoder.kill('SIGKILL');
