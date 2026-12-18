@@ -65,6 +65,7 @@ export class ContinuousStream extends EventEmitter {
 
   // Idle timeout timer
   private idleTimer: NodeJS.Timeout | null = null;
+  private clientDisconnectTimer: NodeJS.Timeout | null = null;
 
   constructor(logger: AppLogger, ytdlp: YtDlpService) {
     super();
@@ -394,6 +395,7 @@ export class ContinuousStream extends EventEmitter {
    */
   shutdownStream(): void {
     this.clearIdleTimer();
+    this.clearClientDisconnectTimer();
     this.stopPacer();
     this.killDecoder();
     this.clearPcmBuffer();
@@ -419,6 +421,8 @@ export class ContinuousStream extends EventEmitter {
       'Audio/Continuous',
       `HEOS-Client verbunden (${req.ip ?? 'unbekannt'}) → Continuous-Stream (${profile.codec})`,
     );
+
+    this.clearClientDisconnectTimer();
 
     // Replace any previous encoder/client cleanly
     this.killEncoderAndClient();
@@ -479,7 +483,11 @@ export class ContinuousStream extends EventEmitter {
     req.on('close', () => {
       this.logger.info('Audio/Continuous', 'HEOS-Client hat den Continuous-Stream getrennt');
       if (this.clientRes === res) {
+        const wasPlaying = this.mixerState === 'playing';
         this.killEncoderAndClient();
+        if (wasPlaying) {
+          this.scheduleClientDisconnectCheck();
+        }
       }
     });
 
@@ -659,6 +667,28 @@ export class ContinuousStream extends EventEmitter {
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;
+    }
+  }
+
+  private scheduleClientDisconnectCheck(): void {
+    this.clearClientDisconnectTimer();
+    this.clientDisconnectTimer = setTimeout(() => {
+      this.clientDisconnectTimer = null;
+      if (!this.hasConnectedClient() && this.mixerState === 'playing') {
+        this.logger.info(
+          'Audio/Continuous',
+          'HEOS-Client nicht wiederverbunden — beende Decoder und melde Pause an YouTube Music',
+        );
+        this.shutdownStream();
+        this.emit('clientDisconnected');
+      }
+    }, 2500);
+  }
+
+  private clearClientDisconnectTimer(): void {
+    if (this.clientDisconnectTimer) {
+      clearTimeout(this.clientDisconnectTimer);
+      this.clientDisconnectTimer = null;
     }
   }
 }

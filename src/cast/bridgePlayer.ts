@@ -3,6 +3,7 @@ import type { AudioPipeline } from '../audio/pipeline.js';
 import type { ResolvedTrack } from '../audio/ytdlp.js';
 import type { ConfigStore } from '../config/configStore.js';
 import type { HeosClient } from '../heos/client.js';
+import type { HeosPlayState } from '../heos/types.js';
 import type { AppLogger } from '../logger/logger.js';
 
 export interface NowPlayingInfo {
@@ -31,6 +32,8 @@ export class BridgePlayer extends Player {
   private cachedVolume: Volume = { level: 35, muted: false };
   private playRequestSeq = 0;
   private lastHeosVolumeWriteAt = 0;
+  private lastPlayStreamSentAt = 0;
+  private lastOwnStateWriteAt = 0;
 
   constructor(
     configStore: ConfigStore,
@@ -50,6 +53,10 @@ export class BridgePlayer extends Player {
 
     this.audioPipeline.on('idleTimeout', () => {
       void this.handleIdleTimeout();
+    });
+
+    this.audioPipeline.on('clientDisconnected', () => {
+      void this.handleStreamClientDisconnected();
     });
 
     // Trigger pre-fetch when queue updates
@@ -143,6 +150,7 @@ export class BridgePlayer extends Player {
       const { streamUrl } = this.audioPipeline.startTrack(resolved, startPos);
 
       if (streamUrl) {
+        this.lastPlayStreamSentAt = Date.now();
         await this.heosClient.playStream(pid, streamUrl);
       }
 
@@ -185,6 +193,7 @@ export class BridgePlayer extends Player {
       const pid = this.configStore.get().heos.playerPid;
       if (pid !== null && this.heosClient.isConnected()) {
         try {
+          this.lastOwnStateWriteAt = Date.now();
           await this.heosClient.setPlayState(pid, 'pause');
         } catch (err) {
           this.appLogger.warn('Player', `HEOS Pause fehlgeschlagen: ${(err as Error).message}`);
@@ -204,11 +213,12 @@ export class BridgePlayer extends Player {
     const mode = this.configStore.get().audio.mode;
     if (mode === 'continuous') {
       if (!this.audioPipeline.isContinuousConnected() && this.currentTrack) {
-        // Stream timed out during long pause — reconnect HEOS seamlessly
+        // Stream timed out or disconnected during pause — reconnect HEOS seamlessly
         const pid = this.requireHeosTarget();
         if (pid === null) return false;
         const { streamUrl } = this.audioPipeline.startTrack(this.currentTrack, this.positionBase);
         if (streamUrl) {
+          this.lastPlayStreamSentAt = Date.now();
           await this.heosClient.playStream(pid, streamUrl);
         }
       } else {
@@ -218,6 +228,7 @@ export class BridgePlayer extends Player {
       const pid = this.configStore.get().heos.playerPid;
       if (pid !== null && this.heosClient.isConnected()) {
         try {
+          this.lastOwnStateWriteAt = Date.now();
           await this.heosClient.setPlayState(pid, 'play');
         } catch (err) {
           this.appLogger.warn('Player', `HEOS Resume fehlgeschlagen: ${(err as Error).message}`);
@@ -242,6 +253,7 @@ export class BridgePlayer extends Player {
     const cfg = this.configStore.get();
     if (cfg.audio.mode === 'standard' && cfg.heos.playerPid !== null && this.heosClient.isConnected()) {
       try {
+        this.lastOwnStateWriteAt = Date.now();
         await this.heosClient.setPlayState(cfg.heos.playerPid, 'stop');
       } catch (err) {
         this.appLogger.debug('Player', `HEOS Stop fehlgeschlagen: ${(err as Error).message}`);
@@ -262,6 +274,7 @@ export class BridgePlayer extends Player {
 
     const { streamUrl } = this.audioPipeline.startTrack(this.currentTrack, clamped);
     if (streamUrl) {
+      this.lastPlayStreamSentAt = Date.now();
       await this.heosClient.playStream(pid, streamUrl);
     }
 
@@ -357,6 +370,35 @@ export class BridgePlayer extends Player {
       await this.notifyExternalStateChange(PLAYER_STATUSES.STOPPED);
       this.emitUpdate();
     }
+  }
+
+  async handleExternalHeosStateChange(state: HeosPlayState): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastPlayStreamSentAt < 4000 || now - this.lastOwnStateWriteAt < 1500) {
+      return;
+    }
+
+    if ((state === 'stop' || state === 'pause') && this.playState === 'playing') {
+      this.appLogger.info(
+        'Player',
+        `HEOS-Receiver meldet "${state}" (Standby / Quellenwechsel) — pausiere YouTube Music`,
+      );
+      if (state === 'stop' && this.configStore.get().audio.mode === 'continuous') {
+        this.audioPipeline.shutdown();
+      }
+      await this.pause();
+    }
+  }
+
+  private async handleStreamClientDisconnected(): Promise<void> {
+    if (this.playState !== 'playing') return;
+    if (Date.now() - this.lastPlayStreamSentAt < 4000) return;
+
+    this.appLogger.info(
+      'Player',
+      'HEOS hat die Stream-Verbindung getrennt (Standby / Quellenwechsel) — pausiere YouTube Music',
+    );
+    await this.pause();
   }
 
   private async handleIdleTimeout(): Promise<void> {

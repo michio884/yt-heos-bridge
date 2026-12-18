@@ -13,6 +13,7 @@ import type {
   HeosConnectionStatus,
   HeosDiscoveredDevice,
   HeosPlayer,
+  HeosStateEvent,
   HeosVolumeState,
 } from '../heos/types.js';
 import type { AppLogger } from '../logger/logger.js';
@@ -86,6 +87,13 @@ export class BridgeController extends EventEmitter {
       const cfg = this.configStore.get();
       if (cfg.heos.playerPid === ev.pid) {
         void this.player.syncVolumeFromHeos(ev.level, ev.muted, true);
+      }
+    });
+
+    this.heosClient.on('stateChanged', (ev: HeosStateEvent) => {
+      const cfg = this.configStore.get();
+      if (cfg.heos.playerPid === ev.pid) {
+        void this.player.handleExternalHeosStateChange(ev.state);
       }
     });
 

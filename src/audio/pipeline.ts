@@ -33,6 +33,9 @@ export class AudioPipeline extends EventEmitter {
     this.continuous.on('idleTimeout', () => {
       this.emit('idleTimeout');
     });
+    this.continuous.on('clientDisconnected', () => {
+      this.emit('clientDisconnected');
+    });
   }
 
   applyConfig(): void {
