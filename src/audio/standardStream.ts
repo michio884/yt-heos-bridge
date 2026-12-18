@@ -94,6 +94,8 @@ export class StandardStream extends EventEmitter {
       '-hide_banner',
       '-loglevel',
       'warning',
+      '-threads',
+      '1',
       '-reconnect',
       '1',
       '-reconnect_streamed',
