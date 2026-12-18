@@ -1,0 +1,496 @@
+import {
+  spawn,
+  type ChildProcessByStdio,
+  type ChildProcessWithoutNullStreams,
+} from 'child_process';
+import type { Readable } from 'stream';
+import { EventEmitter } from 'events';
+import type { Request, Response } from 'express';
+import type { AudioCodec } from '../config/configStore.js';
+import type { AppLogger } from '../logger/logger.js';
+import {
+  getCodecProfile,
+  PCM_BYTES_PER_SECOND,
+  PCM_CHANNELS,
+  PCM_CHUNK_BYTES,
+  PCM_SAMPLE_RATE,
+  PCM_TICK_MS,
+} from './codecs.js';
+import type { ResolvedTrack } from './ytdlp.js';
+
+const SILENCE_CHUNK = Buffer.alloc(PCM_CHUNK_BYTES);
+const HIGH_WATER_BYTES = PCM_BYTES_PER_SECOND * 2; // 2s PCM buffer
+const LOW_WATER_BYTES = PCM_BYTES_PER_SECOND * 1; // 1s PCM buffer
+
+type MixerState = 'idle' | 'playing' | 'paused';
+
+export class ContinuousStream extends EventEmitter {
+  private readonly logger: AppLogger;
+  private codec: AudioCodec = 'flac';
+  private idleTimeoutMinutes = 5;
+
+  private mixerState: MixerState = 'idle';
+  private streamActive = false;
+  private sessionId = '';
+
+  // Decoder (short-lived per track)
+  private decoder: ChildProcessByStdio<null, Readable, Readable> | null = null;
+  private decoderEnded = false;
+  private decoderPaused = false;
+  private currentVideoId: string | null = null;
+  private trackEndNotified = false;
+
+  // PCM queue
+  private pcmChunks: Buffer[] = [];
+  private pcmBufferedBytes = 0;
+
+  // Encoder (long-lived per HTTP client connection)
+  private encoder: ChildProcessWithoutNullStreams | null = null;
+  private clientRes: Response | null = null;
+
+  // Drift-free real-time pacer
+  private pacerTimer: NodeJS.Timeout | null = null;
+  private nextTickNs = 0n;
+
+  // Idle timeout timer
+  private idleTimer: NodeJS.Timeout | null = null;
+
+  constructor(logger: AppLogger) {
+    super();
+    this.logger = logger;
+  }
+
+  configure(codec: AudioCodec, idleTimeoutMinutes: number): void {
+    const codecChanged = this.codec !== codec;
+    this.codec = codec;
+    this.idleTimeoutMinutes = idleTimeoutMinutes;
+
+    if (this.mixerState !== 'playing') {
+      this.resetIdleTimer();
+    }
+
+    if (codecChanged && this.streamActive) {
+      this.logger.info('Audio/Continuous', `Codec geändert auf ${codec} — Stream wird beim nächsten Start neu aufgebaut.`);
+    }
+  }
+
+  isStreamActive(): boolean {
+    return this.streamActive;
+  }
+
+  hasConnectedClient(): boolean {
+    return this.clientRes !== null && !this.clientRes.writableEnded;
+  }
+
+  /**
+   * Ensures the continuous stream session is active and returns the HTTP path for HEOS.
+   */
+  ensureStreamPath(): { path: string; isNewSession: boolean } {
+    const profile = getCodecProfile(this.codec);
+    if (!this.streamActive || !this.hasConnectedClient()) {
+      this.sessionId = Date.now().toString(36);
+      this.streamActive = true;
+      this.startPacer();
+      return {
+        path: `/stream/live.${profile.extension}?sid=${this.sessionId}`,
+        isNewSession: true,
+      };
+    }
+    return {
+      path: `/stream/live.${profile.extension}?sid=${this.sessionId}`,
+      isNewSession: false,
+    };
+  }
+
+  /**
+   * Loads a track into the running PCM mixer without interrupting the encoder or HEOS connection.
+   */
+  loadTrack(track: ResolvedTrack, startSeconds = 0): void {
+    this.clearIdleTimer();
+    this.killDecoder();
+    this.clearPcmBuffer();
+
+    this.currentVideoId = track.videoId;
+    this.decoderEnded = false;
+    this.decoderPaused = false;
+    this.trackEndNotified = false;
+    this.mixerState = 'playing';
+
+    if (!this.streamActive) {
+      this.streamActive = true;
+    }
+    this.startPacer();
+
+    const args: string[] = [
+      '-hide_banner',
+      '-loglevel',
+      'warning',
+      '-reconnect',
+      '1',
+      '-reconnect_streamed',
+      '1',
+      '-reconnect_delay_max',
+      '5',
+    ];
+
+    if (track.userAgent) {
+      args.push('-user_agent', track.userAgent);
+    }
+
+    if (startSeconds > 0.5) {
+      args.push('-ss', startSeconds.toFixed(2));
+    }
+
+    args.push(
+      '-i',
+      track.streamUrl,
+      '-vn',
+      '-f',
+      's16le',
+      '-ar',
+      String(PCM_SAMPLE_RATE),
+      '-ac',
+      String(PCM_CHANNELS),
+      'pipe:1',
+    );
+
+    this.logger.info(
+      'Audio/Continuous',
+      `Starte PCM-Decoder für "${track.title}" ab ${startSeconds.toFixed(1)}s`,
+    );
+
+    const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    this.decoder = proc;
+
+    proc.stdout.on('data', (chunk: Buffer) => {
+      if (this.decoder !== proc) return;
+      this.pcmChunks.push(chunk);
+      this.pcmBufferedBytes += chunk.length;
+      if (!this.decoderPaused && this.pcmBufferedBytes >= HIGH_WATER_BYTES) {
+        this.decoderPaused = true;
+        proc.stdout.pause();
+      }
+    });
+
+    proc.stderr.on('data', (chunk: Buffer) => {
+      const msg = chunk.toString('utf-8').trim();
+      if (msg) {
+        this.logger.debug('ffmpeg/Decoder', msg);
+      }
+    });
+
+    proc.on('error', (err) => {
+      if (this.decoder !== proc) return;
+      this.logger.error('Audio/Continuous', `Decoder-Fehler: ${err.message}`);
+      this.decoderEnded = true;
+    });
+
+    proc.on('close', (code) => {
+      if (this.decoder !== proc) return;
+      this.decoder = null;
+      this.decoderEnded = true;
+      this.logger.debug('Audio/Continuous', `Decoder beendet (Code ${code}) für ${track.videoId}`);
+    });
+  }
+
+  pause(): void {
+    if (this.mixerState === 'playing') {
+      this.mixerState = 'paused';
+      if (this.decoder && !this.decoderPaused) {
+        this.decoderPaused = true;
+        this.decoder.stdout.pause();
+      }
+      this.logger.info('Audio/Continuous', 'Pausiert — sende Stille (Zero-PCM) zur Verbindungserhaltung');
+      this.resetIdleTimer();
+    }
+  }
+
+  resume(): void {
+    if (this.mixerState === 'paused') {
+      this.clearIdleTimer();
+      this.mixerState = 'playing';
+      if (this.decoder && this.decoderPaused && this.pcmBufferedBytes < HIGH_WATER_BYTES) {
+        this.decoderPaused = false;
+        this.decoder.stdout.resume();
+      }
+      this.logger.info('Audio/Continuous', 'Wiedergabe fortgesetzt');
+    }
+  }
+
+  /**
+   * Stops current track playback and feeds silence until idle timeout expires.
+   */
+  stopTrack(): void {
+    this.killDecoder();
+    this.clearPcmBuffer();
+    this.currentVideoId = null;
+    this.mixerState = 'idle';
+    if (this.streamActive) {
+      this.resetIdleTimer();
+    }
+  }
+
+  /**
+   * Completely shuts down decoder, encoder, pacer, and HTTP client connection.
+   */
+  shutdownStream(): void {
+    this.clearIdleTimer();
+    this.stopPacer();
+    this.killDecoder();
+    this.clearPcmBuffer();
+    this.killEncoderAndClient();
+    this.currentVideoId = null;
+    this.mixerState = 'idle';
+    this.streamActive = false;
+  }
+
+  handleRequest(req: Request, res: Response): void {
+    const profile = getCodecProfile(this.codec);
+    res.setHeader('Content-Type', profile.mimeType);
+    res.setHeader('Cache-Control', 'no-store, no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('icy-name', 'ytm-heos-bridge');
+
+    if (req.method === 'HEAD') {
+      res.status(200).end();
+      return;
+    }
+
+    this.logger.info(
+      'Audio/Continuous',
+      `HEOS-Client verbunden (${req.ip ?? 'unbekannt'}) → Continuous-Stream (${profile.codec})`,
+    );
+
+    // Replace any previous encoder/client cleanly
+    this.killEncoderAndClient();
+
+    this.streamActive = true;
+    this.clientRes = res;
+    this.startPacer();
+
+    const encoderArgs = [
+      '-hide_banner',
+      '-loglevel',
+      'warning',
+      '-f',
+      's16le',
+      '-ar',
+      String(PCM_SAMPLE_RATE),
+      '-ac',
+      String(PCM_CHANNELS),
+      '-i',
+      'pipe:0',
+      ...profile.ffmpegArgs,
+      'pipe:1',
+    ];
+
+    const encoder = spawn('ffmpeg', encoderArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
+    this.encoder = encoder;
+
+    res.status(200);
+    encoder.stdout.pipe(res);
+
+    encoder.stdin.on('error', (err) => {
+      this.logger.debug('ffmpeg/Encoder', `stdin-Fehler: ${err.message}`);
+    });
+
+    encoder.stderr.on('data', (chunk: Buffer) => {
+      const msg = chunk.toString('utf-8').trim();
+      if (msg) {
+        this.logger.debug('ffmpeg/Encoder', msg);
+      }
+    });
+
+    encoder.on('error', (err) => {
+      this.logger.error('Audio/Continuous', `Encoder-Fehler: ${err.message}`);
+      if (this.encoder === encoder) {
+        this.killEncoderAndClient();
+      }
+    });
+
+    encoder.on('close', (code) => {
+      this.logger.debug('Audio/Continuous', `Encoder beendet (Code ${code})`);
+      if (this.encoder === encoder) {
+        this.encoder = null;
+      }
+    });
+
+    req.on('close', () => {
+      this.logger.info('Audio/Continuous', 'HEOS-Client hat den Continuous-Stream getrennt');
+      if (this.clientRes === res) {
+        this.killEncoderAndClient();
+      }
+    });
+
+    if (this.mixerState !== 'playing') {
+      this.resetIdleTimer();
+    }
+  }
+
+  private startPacer(): void {
+    if (this.pacerTimer) return;
+    this.nextTickNs = process.hrtime.bigint();
+    const tickNs = BigInt(PCM_TICK_MS) * 1_000_000n;
+
+    const scheduleNext = () => {
+      if (!this.streamActive) {
+        this.pacerTimer = null;
+        return;
+      }
+      const now = process.hrtime.bigint();
+      // Catch up at most 3 ticks if event loop paused briefly
+      let iterations = 0;
+      while (now >= this.nextTickNs && iterations < 3) {
+        this.pumpPcmChunk();
+        this.nextTickNs += tickNs;
+        iterations += 1;
+      }
+      if (now > this.nextTickNs + tickNs * 5n) {
+        this.nextTickNs = now + tickNs;
+      }
+      const delayMs = Math.max(1, Number((this.nextTickNs - process.hrtime.bigint()) / 1_000_000n));
+      this.pacerTimer = setTimeout(scheduleNext, delayMs);
+    };
+
+    this.pacerTimer = setTimeout(scheduleNext, PCM_TICK_MS);
+  }
+
+  private stopPacer(): void {
+    if (this.pacerTimer) {
+      clearTimeout(this.pacerTimer);
+      this.pacerTimer = null;
+    }
+  }
+
+  private pumpPcmChunk(): void {
+    const chunk = this.takeNextChunk();
+    if (this.encoder && this.encoder.stdin.writable && !this.encoder.stdin.destroyed) {
+      this.encoder.stdin.write(chunk);
+    }
+  }
+
+  private takeNextChunk(): Buffer {
+    if (this.mixerState !== 'playing') {
+      return SILENCE_CHUNK;
+    }
+
+    if (this.pcmBufferedBytes >= PCM_CHUNK_BYTES) {
+      const out = this.shiftPcmBytes(PCM_CHUNK_BYTES);
+      if (this.decoder && this.decoderPaused && this.pcmBufferedBytes <= LOW_WATER_BYTES) {
+        this.decoderPaused = false;
+        this.decoder.stdout.resume();
+      }
+      return out;
+    }
+
+    if (this.decoderEnded) {
+      let out: Buffer = SILENCE_CHUNK;
+      if (this.pcmBufferedBytes > 0) {
+        const remaining = this.shiftPcmBytes(this.pcmBufferedBytes);
+        const padded = Buffer.alloc(PCM_CHUNK_BYTES);
+        remaining.copy(padded, 0);
+        out = padded;
+      }
+
+      if (!this.trackEndNotified && this.currentVideoId) {
+        const finishedVideoId = this.currentVideoId;
+        this.trackEndNotified = true;
+        this.mixerState = 'idle';
+        this.resetIdleTimer();
+        this.logger.info('Audio/Continuous', `Track-PCM vollständig ausgespielt: ${finishedVideoId}`);
+        this.emit('trackEnded', finishedVideoId);
+      }
+
+      return out;
+    }
+
+    // Still buffering initial PCM from decoder — send silence smoothly
+    return SILENCE_CHUNK;
+  }
+
+  private shiftPcmBytes(count: number): Buffer {
+    const out = Buffer.allocUnsafe(count);
+    let offset = 0;
+    while (offset < count && this.pcmChunks.length > 0) {
+      const head = this.pcmChunks[0];
+      const needed = count - offset;
+      if (head.length <= needed) {
+        head.copy(out, offset);
+        offset += head.length;
+        this.pcmChunks.shift();
+      } else {
+        head.copy(out, offset, 0, needed);
+        this.pcmChunks[0] = head.subarray(needed);
+        offset += needed;
+      }
+    }
+    this.pcmBufferedBytes = Math.max(0, this.pcmBufferedBytes - offset);
+    return out;
+  }
+
+  private clearPcmBuffer(): void {
+    this.pcmChunks = [];
+    this.pcmBufferedBytes = 0;
+  }
+
+  private killDecoder(): void {
+    if (this.decoder) {
+      try {
+        this.decoder.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      this.decoder = null;
+    }
+  }
+
+  private killEncoderAndClient(): void {
+    if (this.encoder) {
+      try {
+        this.encoder.stdin.end();
+      } catch {
+        // ignore
+      }
+      try {
+        this.encoder.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      this.encoder = null;
+    }
+    if (this.clientRes && !this.clientRes.writableEnded) {
+      try {
+        this.clientRes.end();
+      } catch {
+        // ignore
+      }
+    }
+    this.clientRes = null;
+  }
+
+  private resetIdleTimer(): void {
+    this.clearIdleTimer();
+    if (!this.streamActive || this.idleTimeoutMinutes <= 0) {
+      return;
+    }
+    const ms = this.idleTimeoutMinutes * 60 * 1000;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.mixerState !== 'playing' && this.streamActive) {
+        this.logger.info(
+          'Audio/Continuous',
+          `Idle-Timeout (${this.idleTimeoutMinutes} Min.) erreicht — beende Stream für Receiver-Standby`,
+        );
+        this.shutdownStream();
+        this.emit('idleTimeout');
+      }
+    }, ms);
+  }
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+}

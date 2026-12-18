@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/components/AudioConfig.tsx","./src/components/Dashboard.tsx","./src/components/HeosConfig.tsx","./src/components/LiveLogs.tsx","./src/components/NetworkConfig.tsx","./src/components/YtdlpConfig.tsx"],"version":"5.9.3"}

@@ -1,0 +1,25 @@
+services:
+  ytm-heos-bridge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ytm-heos-bridge
+    restart: unless-stopped
+
+    # network_mode: host ist erforderlich, damit SSDP/DIAL-Multicast (UDP 1900)
+    # sowohl für die automatische Erkennung im YouTube-Music-Cast-Menü als auch
+    # für die HEOS-Gerätesuche im lokalen Netzwerk funktioniert.
+    network_mode: host
+
+    volumes:
+      - ./data:/data
+
+    environment:
+      # Initial-Defaults (können später in der Web-UI angepasst werden)
+      - PORT=8080
+      - TZ=Europe/Berlin
+      - LOG_LEVEL=info
+      # Optional: Feste LAN-IP des Docker-Hosts (z. B. 192.168.1.10), falls die
+      # automatische Erkennung in Docker/Proxmox nicht die für den Denon
+      # erreichbare IP auswählt.
+      # - PUBLIC_HOST_IP=192.168.1.10
