@@ -17,6 +17,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { api } from '../api';
+import { useLanguage } from '../i18n/LanguageContext';
 import type { BridgeStatusSnapshot } from '../types';
 
 interface Props {
@@ -33,6 +34,8 @@ function formatTime(sec: number): string {
 }
 
 export function Dashboard({ status, onNotify }: Props) {
+  const { t } = useLanguage();
+  const d = t.dashboard;
   const [copied, setCopied] = useState(false);
   const [seekingPos, setSeekingPos] = useState<number | null>(null);
 
@@ -47,7 +50,7 @@ export function Dashboard({ status, onNotify }: Props) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      onNotify('Kopieren fehlgeschlagen', 'error');
+      onNotify(d.copyFailed, 'error');
     }
   };
 
@@ -68,7 +71,7 @@ export function Dashboard({ status, onNotify }: Props) {
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-2 text-xs font-medium tracking-wide text-zinc-400 uppercase">
               <Cast className="h-4 w-4 text-rose-400" />
-              Cast-Empfänger
+              {d.castReceiver}
             </span>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
@@ -82,11 +85,13 @@ export function Dashboard({ status, onNotify }: Props) {
                   status.cast.status === 'running' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
                 }`}
               />
-              {status.cast.status === 'running' ? 'Aktiv' : status.cast.status}
+              {status.cast.status === 'running' ? d.active : status.cast.status}
             </span>
           </div>
           <p className="mt-2 truncate text-base font-semibold text-zinc-100">{status.cast.deviceName}</p>
-          <p className="text-xs text-zinc-400">DIAL Port {status.cast.dialPort}</p>
+          <p className="text-xs text-zinc-400">
+            {d.dialPort} {status.cast.dialPort}
+          </p>
         </div>
 
         {/* Connected Senders */}
@@ -94,7 +99,7 @@ export function Dashboard({ status, onNotify }: Props) {
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-2 text-xs font-medium tracking-wide text-zinc-400 uppercase">
               <Smartphone className="h-4 w-4 text-sky-400" />
-              Verbundene Geräte
+              {d.connectedDevices}
             </span>
             <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-xs font-medium text-zinc-300">
               {status.cast.connectedSenders.length}
@@ -109,7 +114,7 @@ export function Dashboard({ status, onNotify }: Props) {
               ))}
             </div>
           ) : (
-            <p className="mt-2 text-sm text-zinc-400">Kein Smartphone verbunden</p>
+            <p className="mt-2 text-sm text-zinc-400">{d.noPhoneConnected}</p>
           )}
         </div>
 
@@ -118,7 +123,7 @@ export function Dashboard({ status, onNotify }: Props) {
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-2 text-xs font-medium tracking-wide text-zinc-400 uppercase">
               <Radio className="h-4 w-4 text-violet-400" />
-              Denon HEOS
+              {d.heosTitle}
             </span>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
@@ -139,19 +144,19 @@ export function Dashboard({ status, onNotify }: Props) {
                 }`}
               />
               {status.heos.status === 'connected'
-                ? 'Verbunden'
+                ? d.connected
                 : status.heos.status === 'connecting'
-                  ? 'Verbinde...'
-                  : 'Getrennt'}
+                  ? d.connecting
+                  : d.disconnected}
             </span>
           </div>
           <p className="mt-2 truncate text-base font-semibold text-zinc-100">
-            {status.heos.playerName || status.heos.host || 'Nicht konfiguriert'}
+            {status.heos.playerName || status.heos.host || d.notConfigured}
           </p>
           <p className="truncate text-xs text-zinc-400">
             {status.heos.host
               ? `${status.heos.host}:${status.heos.port}${status.heos.playerPid ? ` · PID ${status.heos.playerPid}` : ''}`
-              : 'IP in HEOS-Einstellungen hinterlegen'}
+              : d.configureIpHint}
           </p>
         </div>
       </div>
@@ -161,10 +166,10 @@ export function Dashboard({ status, onNotify }: Props) {
         {/* Now Playing & Controls */}
         <div className="lg:col-span-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-6">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
-            <h2 className="text-sm font-semibold tracking-wide text-zinc-300 uppercase">Now Playing</h2>
+            <h2 className="text-sm font-semibold tracking-wide text-zinc-300 uppercase">{d.nowPlaying}</h2>
             <div className="flex items-center gap-2">
               <span className="rounded-lg bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-300">
-                {status.audio.mode === 'continuous' ? 'Ohne Pausen (Continuous)' : 'Standard (Track-basiert)'}
+                {status.audio.mode === 'continuous' ? d.modeContinuous : d.modeStandard}
               </span>
               <span className="rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-300 uppercase">
                 {status.audio.codec}
@@ -188,10 +193,10 @@ export function Dashboard({ status, onNotify }: Props) {
             <div className="min-w-0 flex-1 space-y-3">
               <div>
                 <h3 className="truncate text-xl font-bold text-zinc-50">
-                  {np ? np.title : 'Keine aktive Wiedergabe'}
+                  {np ? np.title : d.noPlayback}
                 </h3>
                 <p className="truncate text-sm text-zinc-400">
-                  {np ? `${np.artist}${np.album ? ` · ${np.album}` : ''}` : 'Starte einen Titel in YouTube Music und wähle diese Bridge als Cast-Ziel.'}
+                  {np ? `${np.artist}${np.album ? ` · ${np.album}` : ''}` : d.noPlaybackHint}
                 </p>
               </div>
 
@@ -209,14 +214,14 @@ export function Dashboard({ status, onNotify }: Props) {
                     if (seekingPos !== null) {
                       const target = seekingPos;
                       setSeekingPos(null);
-                      void handleAction(() => api.seek(target), 'Seek fehlgeschlagen');
+                      void handleAction(() => api.seek(target), d.errSeek);
                     }
                   }}
                   onTouchEnd={() => {
                     if (seekingPos !== null) {
                       const target = seekingPos;
                       setSeekingPos(null);
-                      void handleAction(() => api.seek(target), 'Seek fehlgeschlagen');
+                      void handleAction(() => api.seek(target), d.errSeek);
                     }
                   }}
                   className="w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
@@ -233,30 +238,30 @@ export function Dashboard({ status, onNotify }: Props) {
           <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-zinc-800 pt-5">
             <div className="flex items-center gap-2">
               <button
-                onClick={() => void handleAction(api.previous, 'Zurück')}
+                onClick={() => void handleAction(api.previous, d.errPrev)}
                 className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 text-zinc-300 hover:border-zinc-700 hover:text-white transition"
-                title="Vorheriger Titel"
+                title={d.previousTrack}
               >
                 <SkipBack className="h-4 w-4" />
               </button>
               <button
-                onClick={() => void handleAction(api.playPause, 'Play/Pause')}
+                onClick={() => void handleAction(api.playPause, d.errPlayPause)}
                 className="rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-rose-500 transition flex items-center gap-2 shadow-sm shadow-rose-900/40"
               >
                 {np?.state === 'playing' ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                {np?.state === 'playing' ? 'Pause' : 'Abspielen'}
+                {np?.state === 'playing' ? d.pause : d.play}
               </button>
               <button
-                onClick={() => void handleAction(api.next, 'Weiter')}
+                onClick={() => void handleAction(api.next, d.errNext)}
                 className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 text-zinc-300 hover:border-zinc-700 hover:text-white transition"
-                title="Nächster Titel"
+                title={d.nextTrack}
               >
                 <SkipForward className="h-4 w-4" />
               </button>
               <button
-                onClick={() => void handleAction(api.stop, 'Stop')}
+                onClick={() => void handleAction(api.stop, d.errStop)}
                 className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 text-zinc-300 hover:border-rose-500/50 hover:text-rose-300 transition"
-                title="Stoppen"
+                title={d.stop}
               >
                 <Square className="h-4 w-4" />
               </button>
@@ -268,11 +273,11 @@ export function Dashboard({ status, onNotify }: Props) {
                 onClick={() =>
                   void handleAction(
                     () => api.setVolume(status.volume.level, !status.volume.muted),
-                    'Mute',
+                    d.errMute,
                   )
                 }
                 className="rounded-lg p-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-white transition"
-                title={status.volume.muted ? 'Stummschaltung aufheben' : 'Stummschalten'}
+                title={status.volume.muted ? d.unmute : d.mute}
               >
                 {status.volume.muted ? (
                   <VolumeX className="h-5 w-5 text-rose-400" />
@@ -288,7 +293,7 @@ export function Dashboard({ status, onNotify }: Props) {
                 onChange={(e) =>
                   void handleAction(
                     () => api.setVolume(Number(e.target.value), status.volume.muted),
-                    'Lautstärke',
+                    d.errVolume,
                   )
                 }
                 className="w-32 sm:w-36 cursor-pointer"
@@ -305,23 +310,23 @@ export function Dashboard({ status, onNotify }: Props) {
           <div>
             <div className="flex items-center gap-2 text-sm font-semibold tracking-wide text-zinc-300 uppercase">
               <Tv className="h-4 w-4 text-rose-400" />
-              TV-Kopplungscode
+              {d.tvPairingCode}
             </div>
             <p className="mt-2 text-xs leading-relaxed text-zinc-400">
-              In der YouTube Music App unter{' '}
-              <span className="text-zinc-200">Cast-Symbol → Mit TV-Code verknüpfen</span> eingeben. Ideal bei
-              VLANs oder getrennten Subnetzen.
+              {d.tvPairingHintPrefix}
+              <span className="text-zinc-200">{d.tvPairingHintPath}</span>
+              {d.tvPairingHintSuffix}
             </p>
 
             <div className="mt-5 rounded-xl border border-zinc-800 bg-zinc-950 p-4 text-center">
               {status.cast.pairingCodeLoading ? (
-                <div className="text-sm text-zinc-400 animate-pulse">Generiere Code...</div>
+                <div className="text-sm text-zinc-400 animate-pulse">{d.generatingCode}</div>
               ) : status.cast.pairingCode ? (
                 <div className="font-mono text-2xl font-bold tracking-wider text-zinc-50 select-all">
                   {status.cast.pairingCode}
                 </div>
               ) : (
-                <div className="text-sm text-zinc-500">Kein Code verfügbar</div>
+                <div className="text-sm text-zinc-500">{d.noCodeAvailable}</div>
               )}
             </div>
           </div>
@@ -333,19 +338,19 @@ export function Dashboard({ status, onNotify }: Props) {
               className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-40 transition"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-              {copied ? 'Kopiert' : 'Kopieren'}
+              {copied ? d.copied : d.copy}
             </button>
             <button
               onClick={() =>
                 void handleAction(async () => {
                   await api.regeneratePairingCode();
-                  onNotify('Neuer TV-Kopplungscode angefordert', 'success');
-                }, 'TV-Code')
+                  onNotify(d.codeRequested, 'success');
+                }, d.errTvCode)
               }
               className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${status.cast.pairingCodeLoading ? 'animate-spin' : ''}`} />
-              Neu generieren
+              {d.regenerate}
             </button>
           </div>
         </div>

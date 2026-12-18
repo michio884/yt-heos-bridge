@@ -1,93 +1,98 @@
 # ytm-heos-bridge (YouTube Music Cast → Denon HEOS Bridge)
 
-Leichtgewichtiger, selbstgehosteter Docker-Container, der als Brücke zwischen der offiziellen **YouTube Music App** (Android / iOS) und einem **Denon / Marantz AVR mit HEOS** (z. B. Denon AVR-X2600H) fungiert.
+A lightweight, self-hosted Docker container that bridges the official **YouTube Music** (and YouTube) mobile app on Android/iOS to a **Denon / Marantz AVR with HEOS** (e.g. Denon AVR-X2600H).
 
-Die Bridge meldet sich per **DIAL / YouTube Lounge API** (`yt-cast-receiver`) als Cast-Empfänger im LAN an, löst ausgewählte Titel serverseitig mit `yt-dlp` auf, transkodiert sie per `ffmpeg` (FLAC, MP3 320 kbps oder AAC 256 kbps) und spielt den HTTP-Audiostream direkt über die **HEOS-CLI (TCP Port 1255)** auf dem Receiver ab.
+The bridge advertises itself on your local network as a YouTube Cast receiver via **DIAL / YouTube Lounge API** (`yt-cast-receiver`), resolves selected tracks server-side with `yt-dlp`, transcodes audio via `ffmpeg` (FLAC, MP3 320 kbps, or AAC 256 kbps), and delivers the HTTP audio stream directly to your receiver over the **HEOS CLI (TCP port 1255)**.
 
 ---
 
 ## Features
 
-- **YouTube Music Cast-Empfänger (`yt-cast-receiver`)**: Automatische Erkennung im Cast-Menü (SSDP/DIAL) und manuelle Kopplung per **TV-Code** (ideal bei VLANs/getrennten Subnetzen).
-- **Zwei Streaming-Modi** (in der Web-UI umschaltbar):
-  - **Ohne Pausen (Continuous / Gapless Stream)**: Ein durchgehender HTTP-Stream (`/stream/live.flac|mp3|aac`) mit internem 44.1 kHz / 16-bit PCM-Mixer. Titelwechsel, Skip und Seek laufen ohne Unterbrechung weiter. Bei Pause/Leerlauf wird Stille gesendet, bis nach dem konfigurierbaren Idle-Timeout der Receiver sauber gestoppt wird.
-  - **Standard (Track-basiert)**: Eigene Stream-URL pro Song, geringste Leerlauf-Last, direktes Seeking.
-- **Pre-Fetching**: Löst die Stream-URL des nächsten Songs in der Queue bereits vorab auf.
-- **HEOS-CLI-Controller (Port 1255)**: Automatische SSDP-Erkennung (`ACT-Denon`), Player-Auswahl (`pid`), Auto-Reconnect, Heartbeat und bidirektionale Lautstärke-/Mute-Synchronisation.
-- **Integrierte Web-UI**: Dashboard mit Now Playing, TV-Kopplungscode, HEOS-/Audio-/Netzwerk-Konfiguration, `cookies.txt`-Upload, In-App-Update für `yt-dlp` und Live-Logs per SSE.
+- **YouTube Cast Receiver (`yt-cast-receiver`)**: Automatic local discovery in the Cast menu (SSDP/DIAL) plus manual **Link with TV code** pairing (ideal for VLANs or separate subnets). Includes the `screenIdSecret` YouTube Lounge API patch automatically applied during build.
+- **Two Configurable Streaming Modes** (switchable in the Web UI):
+  - **Gapless (Continuous Stream)** *(default)*: A single persistent HTTP endpoint (`/stream/live.flac|mp3|aac`) backed by an internal 44.1 kHz / 16-bit stereo PCM mixer. Track transitions, skip, and seek happen seamlessly without reconnecting HEOS. Silence frames keep the stream alive during pause until the configurable idle timeout stops the receiver for standby.
+  - **Standard (Track-based)**: Generates a dedicated stream URL per song for minimal idle CPU usage and direct seeking (with a brief ~1–2 s buffer pause between tracks).
+- **Next-Track Pre-Fetching**: Resolves the next queued song via `yt-dlp` in the background while the current track plays.
+- **HEOS CLI Controller (TCP Port 1255)**: Automatic SSDP discovery (`urn:schemas-denon-com:device:ACT-Denon:1`), player (`pid`) selection, auto-reconnect, heartbeat, and bidirectional volume & mute synchronization.
+- **Built-in Web UI (English / Deutsch / 日本語)**: Single-page dark-mode interface featuring Now Playing, TV pairing code, HEOS/Audio/Network settings, `cookies.txt` upload, one-click `yt-dlp` updates, and live SSE logs.
 
 ---
 
-## Schnellstart mit Docker Compose
+## Quick Start with Docker Compose
 
-1. Repository klonen oder in das Projektverzeichnis wechseln:
+1. Clone the repository and enter the project directory:
    ```bash
-   cd yt-heos-bridge
+   git clone <YOUR-REPO-URL> ytm-heos-bridge
+   cd ytm-heos-bridge
    ```
 
-2. Container bauen und starten:
+2. Build and start the container:
    ```bash
    docker compose up -d --build
    ```
 
-3. Web-Oberfläche im Browser öffnen:
+3. Open the Web UI in your browser:
    ```text
    http://<HOST-IP>:8080
    ```
 
-> **Hinweis zu `network_mode: host`**: Im `docker-compose.yml` ist `network_mode: host` aktiviert, da sowohl die YouTube-Cast-Erkennung (DIAL/SSDP) als auch die Denon-HEOS-Suche auf UDP-Multicast (`239.255.255.250:1900`) im lokalen Netzwerk basieren.
+> **Why `network_mode: host`?**  
+> Both YouTube Cast discovery (DIAL/SSDP) and Denon HEOS discovery rely on UDP multicast (`239.255.255.250:1900`) on your local network. Running in host network mode allows multicast discovery to work out of the box.
+
+### Proxmox / Portainer Note
+When running Docker on a multi-interface host (such as a Proxmox VM/LXC with `docker0` / `br-*` bridges), set `PUBLIC_HOST_IP=<your-lan-ip>` in your Portainer stack environment variables (or configure **Host IP Override** in the Web UI under **Network & Cast**). This ensures both the DIAL server and the HEOS audio stream advertise your reachable LAN IP.
 
 ---
 
-## Einrichtung in der Web-UI
+## Web UI Setup
 
-1. **HEOS-Tab öffnen**:
-   - Auf **„Im Netzwerk suchen“** klicken (oder die IP des Denon Receivers manuell eingeben) und speichern.
-   - Sobald der Status auf **Verbunden** steht, unter **HEOS-Player (PID)** den gewünschten Receiver auswählen und speichern.
-2. **Netzwerk & Cast-Tab prüfen**:
-   - Gewünschten **Anzeigenamen** vergeben (z. B. `Denon X2600H`).
-   - Falls der Docker-Host mehrere Netzwerkkarten besitzt (z. B. Proxmox/VLANs), unter **Host-IP-Override** die IP-Adresse wählen, unter der der Denon Receiver den Host erreichen kann.
-3. **Audio & Stream-Tab**:
-   - Zwischen **„Ohne Pausen (Continuous Stream)“** (Standard) und **„Standard (Track-basiert)“** wählen.
-   - Ausgabeformat festlegen: **FLAC** (Standard, verlustfrei), **MP3 (320 kbps)** oder **AAC (256 kbps)**.
-4. **Optional – YouTube Cookies (`cookies.txt`)**:
-   - Im Tab **YouTube / yt-dlp** eine Netscape-`cookies.txt` hochladen oder einfügen, um YouTube Music Premium (höhere Audio-Bitrate) zu nutzen und Bot-Sperren zu vermeiden.
-   - Mit **„yt-dlp jetzt aktualisieren“** kann `yt-dlp` jederzeit direkt im `/data`-Volume aktualisiert werden.
-
----
-
-## Kopplung mit der YouTube Music App
-
-### Variante A: Automatisches Cast-Icon (gleiches Subnetz)
-1. YouTube Music App auf Android oder iOS öffnen.
-2. Oben auf das **Cast-Symbol** tippen.
-3. Den konfigurierten Gerätenamen (z. B. `Denon X2600H`) auswählen und Musik abspielen.
-
-### Variante B: Manuelle Kopplung per TV-Code (VLANs / getrennte Subnetze)
-1. In der Web-UI auf dem **Dashboard** den angezeigten **TV-Kopplungscode** ablesen.
-2. In der YouTube Music App auf **Cast-Symbol → Mit TV-Code verknüpfen** tippen.
-3. Code eingeben und bestätigen – das Gerät bleibt danach gespeichert.
+1. **HEOS Tab**:
+   - Click **Scan Network** (or enter your Denon receiver's IP manually) and save.
+   - Once the status shows **Connected**, select your target receiver under **HEOS Player (PID)** and save.
+2. **Network & Cast Tab**:
+   - Set your desired **Cast Device Display Name** (e.g. `Denon X2600H`).
+   - If needed, pick your LAN IP under **Host IP Override**.
+3. **Audio & Stream Tab**:
+   - Switch between **Gapless (Continuous Stream)** and **Standard (Track-based)**.
+   - Choose your preferred output codec: **FLAC** (default, lossless), **MP3 (320 kbps)**, or **AAC (256 kbps)**.
+4. **Optional — YouTube Cookies & `yt-dlp` Updates**:
+   - Open the **YouTube / yt-dlp** tab to upload or paste a Netscape-format `cookies.txt` (enables YouTube Music Premium bitrates and helps prevent bot checks).
+   - Click **Update yt-dlp Now** at any time to persist the latest `yt-dlp` binary into `/data/bin/yt-dlp`.
 
 ---
 
-## Persistente Daten (`/data`)
+## Pairing with YouTube Music
 
-Alle Einstellungen und Daten werden im gemounteten Volume `./data:/data` abgelegt:
+### Option A: Automatic Cast Icon (Same Subnet)
+1. Open the **YouTube Music** (or **YouTube**) app on Android or iOS.
+2. Tap the **Cast** icon at the top.
+3. Select your configured receiver name (e.g. `Denon X2600H`) and start playing music.
 
-- `/data/config.json` – Bridge-, HEOS-, Audio- und Netzwerkkonfiguration
-- `/data/cast-store.json` – Persistierte YouTube-Lounge-Session & Kopplungsdaten
-- `/data/cookies.txt` – Optionale YouTube-Cookies
-- `/data/bin/yt-dlp` – Persistierte `yt-dlp`-Updates aus der Web-UI
+### Option B: Manual Pairing via TV Code (VLANs / Separate Subnets)
+1. Open the **Dashboard** in the Web UI and note the 12-digit **TV Pairing Code**.
+2. In the YouTube Music or YouTube app, tap **Cast icon → Link with TV code**.
+3. Enter the code and confirm — the paired receiver stays saved in your app.
 
 ---
 
-## Umgebungsvariablen (Initial-Defaults)
+## Persistent Data (`/data`)
 
-| Variable | Standard | Beschreibung |
+All configuration and runtime data is stored in the mounted `./data:/data` volume:
+
+- `/data/config.json` — Bridge, HEOS, audio, and network configuration
+- `/data/cast-store.json` — Persisted YouTube Lounge session & pairing credentials
+- `/data/cookies.txt` — Optional YouTube cookies
+- `/data/bin/yt-dlp` — Persisted `yt-dlp` binary updated from the Web UI
+
+---
+
+## Environment Variables (Initial Defaults)
+
+| Variable | Default | Description |
 | :--- | :--- | :--- |
-| `PORT` | `8080` | HTTP-Port für Web-UI und Audio-Stream-Server |
-| `DIAL_PORT` | `8008` | Port für den DIAL-Discovery-Server |
-| `PUBLIC_HOST_IP` | *(auto)* | Überschreibt die automatisch erkannte Host-IP für HEOS-Stream-URLs |
-| `LOG_LEVEL` | `info` | Log-Stufe (`debug`, `info`, `warn`, `error`) |
-| `TZ` | `Europe/Berlin` | Zeitzone für Zeitstempel in den Logs |
-| `DATA_DIR` | `/data` | Verzeichnis für persistente Daten |
+| `PORT` | `8080` | HTTP port for the Web UI and audio streaming server |
+| `DIAL_PORT` | `8008` | Port for the DIAL discovery server |
+| `PUBLIC_HOST_IP` | *(auto)* | Overrides the auto-detected host IP for HEOS stream URLs and DIAL binding |
+| `LOG_LEVEL` | `info` | Backend log level (`debug`, `info`, `warn`, `error`) |
+| `TZ` | `Europe/Berlin` | Timezone for log timestamps |
+| `DATA_DIR` | `/data` | Directory for persistent data |

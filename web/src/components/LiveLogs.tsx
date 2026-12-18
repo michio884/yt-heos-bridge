@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Terminal, Trash2 } from 'lucide-react';
 import { api } from '../api';
+import { useLanguage } from '../i18n/LanguageContext';
 import type { LogEntry, LogLevel } from '../types';
 
 interface Props {
@@ -17,7 +18,16 @@ const LEVEL_STYLES: Record<LogLevel, string> = {
   error: 'text-rose-300 bg-rose-500/20',
 };
 
+const LOCALE_MAP = {
+  en: 'en-US',
+  de: 'de-DE',
+  ja: 'ja-JP',
+} as const;
+
 export function LiveLogs({ logs, onClearLocal }: Props) {
+  const { language, t } = useLanguage();
+  const l = t.logs;
+
   const [enabledLevels, setEnabledLevels] = useState<Record<LogLevel, boolean>>({
     debug: false,
     info: true,
@@ -63,7 +73,7 @@ export function LiveLogs({ logs, onClearLocal }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold text-zinc-100 flex items-center gap-2">
           <Terminal className="h-5 w-5 text-emerald-400" />
-          Live-Logs
+          {l.title}
         </h2>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -85,7 +95,7 @@ export function LiveLogs({ logs, onClearLocal }: Props) {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter..."
+            placeholder={l.filterPlaceholder}
             className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1 text-xs text-zinc-200 placeholder-zinc-600 focus:border-rose-500 focus:outline-none w-36"
           />
 
@@ -96,7 +106,7 @@ export function LiveLogs({ logs, onClearLocal }: Props) {
               onChange={(e) => setAutoScroll(e.target.checked)}
               className="accent-rose-500"
             />
-            Auto-Scroll
+            {l.autoScroll}
           </label>
 
           <button
@@ -104,22 +114,20 @@ export function LiveLogs({ logs, onClearLocal }: Props) {
             className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-400 hover:text-rose-300 hover:border-rose-500/40 transition"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            Leeren
+            {l.clear}
           </button>
         </div>
       </div>
 
       <div className="h-[480px] overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs leading-relaxed">
         {filtered.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-zinc-600">
-            Keine Log-Einträge für den aktuellen Filter.
-          </div>
+          <div className="flex h-full items-center justify-center text-zinc-600">{l.empty}</div>
         ) : (
           <div className="space-y-1">
             {filtered.map((entry) => (
               <div key={entry.id} className="flex items-start gap-2 hover:bg-zinc-900/60 px-1.5 py-0.5 rounded">
                 <span className="shrink-0 text-zinc-500">
-                  {new Date(entry.timestamp).toLocaleTimeString('de-DE')}
+                  {new Date(entry.timestamp).toLocaleTimeString(LOCALE_MAP[language], { hour12: false })}
                 </span>
                 <span
                   className={`shrink-0 rounded px-1.5 py-0.2 text-[10px] font-bold uppercase ${LEVEL_STYLES[entry.level]}`}

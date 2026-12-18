@@ -4,6 +4,7 @@ import {
   AudioWaveform,
   Download,
   Globe,
+  Languages,
   Music2,
   Radio,
   Terminal,
@@ -17,26 +18,31 @@ import { HeosConfig } from './components/HeosConfig';
 import { LiveLogs } from './components/LiveLogs';
 import { NetworkConfig } from './components/NetworkConfig';
 import { YtdlpConfig } from './components/YtdlpConfig';
+import { useLanguage } from './i18n/LanguageContext';
+import { LANGUAGE_LABELS, type Language } from './i18n/translations';
 import type { BridgeConfig, BridgeStatusSnapshot, LogEntry } from './types';
 
 type TabId = 'dashboard' | 'heos' | 'audio' | 'network' | 'ytdlp' | 'logs';
 
-const TABS: Array<{ id: TabId; label: string; icon: typeof Activity }> = [
-  { id: 'dashboard', label: 'Dashboard', icon: Activity },
-  { id: 'heos', label: 'HEOS', icon: Radio },
-  { id: 'audio', label: 'Audio & Stream', icon: AudioWaveform },
-  { id: 'network', label: 'Netzwerk & Cast', icon: Globe },
-  { id: 'ytdlp', label: 'YouTube / yt-dlp', icon: Download },
-  { id: 'logs', label: 'Live-Logs', icon: Terminal },
-];
+const LANGUAGES: Language[] = ['en', 'de', 'ja'];
 
 export default function App() {
+  const { language, setLanguage, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [status, setStatus] = useState<BridgeStatusSnapshot | null>(null);
   const [config, setConfig] = useState<BridgeConfig | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [sseConnected, setSseConnected] = useState(false);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
+
+  const tabs: Array<{ id: TabId; label: string; icon: typeof Activity }> = [
+    { id: 'dashboard', label: t.app.tabs.dashboard, icon: Activity },
+    { id: 'heos', label: t.app.tabs.heos, icon: Radio },
+    { id: 'audio', label: t.app.tabs.audio, icon: AudioWaveform },
+    { id: 'network', label: t.app.tabs.network, icon: Globe },
+    { id: 'ytdlp', label: t.app.tabs.ytdlp, icon: Download },
+    { id: 'logs', label: t.app.tabs.logs, icon: Terminal },
+  ];
 
   const notify = useCallback((msg: string, type: 'success' | 'error' = 'success') => {
     setToast({ msg, type });
@@ -93,18 +99,38 @@ export default function App() {
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
       {/* Header */}
       <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-rose-700 shadow-md shadow-rose-900/40">
               <Music2 className="h-5 w-5 text-white" />
             </div>
             <div>
               <h1 className="text-base font-bold tracking-tight text-white">ytm-heos-bridge</h1>
-              <p className="text-[11px] text-zinc-400">YouTube Music Cast → Denon HEOS</p>
+              <p className="text-[11px] text-zinc-400">{t.app.subtitle}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
+            {/* Language Switcher */}
+            <div className="inline-flex items-center rounded-xl border border-zinc-800 bg-zinc-900/90 p-0.5">
+              <Languages className="ml-2 mr-1 hidden h-3.5 w-3.5 text-zinc-500 sm:block" />
+              {LANGUAGES.map((lang) => (
+                <button
+                  key={lang}
+                  type="button"
+                  onClick={() => setLanguage(lang)}
+                  className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                    language === lang
+                      ? 'bg-rose-600 text-white shadow-sm'
+                      : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  {LANGUAGE_LABELS[lang]}
+                </button>
+              ))}
+            </div>
+
+            {/* Live SSE Badge */}
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
                 sseConnected
@@ -113,7 +139,7 @@ export default function App() {
               }`}
             >
               {sseConnected ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-              {sseConnected ? 'Live' : 'Verbinde...'}
+              <span className="hidden sm:inline">{sseConnected ? t.app.live : t.app.connecting}</span>
             </span>
           </div>
         </div>
@@ -121,7 +147,7 @@ export default function App() {
         {/* Navigation Tabs */}
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <nav className="-mb-px flex gap-1 overflow-x-auto pb-0.5">
-            {TABS.map((tab) => {
+            {tabs.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
               return (
@@ -147,7 +173,7 @@ export default function App() {
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
         {!status || !config ? (
           <div className="flex h-64 items-center justify-center text-sm text-zinc-400">
-            Lade Bridge-Status...
+            {t.app.loadingStatus}
           </div>
         ) : (
           <>
@@ -172,9 +198,7 @@ export default function App() {
               />
             )}
             {activeTab === 'ytdlp' && <YtdlpConfig status={status} onNotify={notify} />}
-            {activeTab === 'logs' && (
-              <LiveLogs logs={logs} onClearLocal={() => setLogs([])} />
-            )}
+            {activeTab === 'logs' && <LiveLogs logs={logs} onClearLocal={() => setLogs([])} />}
           </>
         )}
       </main>

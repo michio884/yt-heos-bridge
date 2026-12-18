@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Radio, RefreshCw, Save, Search } from 'lucide-react';
 import { api } from '../api';
+import { useLanguage } from '../i18n/LanguageContext';
 import type { BridgeConfig, BridgeStatusSnapshot, HeosDiscoveredDevice } from '../types';
 
 interface Props {
@@ -11,6 +12,9 @@ interface Props {
 }
 
 export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
+  const { t } = useLanguage();
+  const h = t.heos;
+
   const [host, setHost] = useState(config.heos.host);
   const [port, setPort] = useState(config.heos.port);
   const [playerPid, setPlayerPid] = useState<string>(
@@ -38,12 +42,12 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
       const res = await api.discoverHeos();
       setDiscovered(res.devices);
       if (res.devices.length === 0) {
-        onNotify('Keine HEOS-Geräte per SSDP gefunden. IP ggf. manuell eingeben.', 'error');
+        onNotify(h.noDevicesFound, 'error');
       } else {
-        onNotify(`${res.devices.length} HEOS-Gerät(e) im Netzwerk gefunden`, 'success');
+        onNotify(h.devicesFound(res.devices.length), 'success');
       }
     } catch (err) {
-      onNotify(`Suche fehlgeschlagen: ${(err as Error).message}`, 'error');
+      onNotify(`${h.scanFailed}: ${(err as Error).message}`, 'error');
     } finally {
       setScanning(false);
     }
@@ -53,9 +57,9 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
     setRefreshingPlayers(true);
     try {
       const res = await api.getHeosPlayers();
-      onNotify(`${res.players.length} HEOS-Player geladen`, 'success');
+      onNotify(h.playersLoaded(res.players.length), 'success');
     } catch (err) {
-      onNotify(`Player-Abruf fehlgeschlagen: ${(err as Error).message}`, 'error');
+      onNotify(`${h.playersFailed}: ${(err as Error).message}`, 'error');
     } finally {
       setRefreshingPlayers(false);
     }
@@ -77,9 +81,9 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
         },
       });
       onConfigSaved(res.config);
-      onNotify('HEOS-Konfiguration gespeichert', 'success');
+      onNotify(h.savedToast, 'success');
     } catch (err) {
-      onNotify(`Speichern fehlgeschlagen: ${(err as Error).message}`, 'error');
+      onNotify(`${h.saveFailed}: ${(err as Error).message}`, 'error');
     } finally {
       setSaving(false);
     }
@@ -92,11 +96,9 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
           <div>
             <h2 className="text-lg font-semibold text-zinc-100 flex items-center gap-2">
               <Radio className="h-5 w-5 text-violet-400" />
-              Denon HEOS Receiver
+              {h.title}
             </h2>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              Verbindung über HEOS-CLI (TCP Port 1255) und Auswahl des Ziel-Players.
-            </p>
+            <p className="text-xs text-zinc-400 mt-0.5">{h.subtitle}</p>
           </div>
 
           <button
@@ -105,7 +107,7 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
             className="inline-flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-semibold text-zinc-100 hover:bg-zinc-700 disabled:opacity-50 transition"
           >
             <Search className={`h-4 w-4 ${scanning ? 'animate-pulse text-rose-400' : ''}`} />
-            {scanning ? 'Suche läuft...' : 'Im Netzwerk suchen'}
+            {scanning ? h.scanning : h.scanNetwork}
           </button>
         </div>
 
@@ -113,7 +115,7 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
         {discovered.length > 0 && (
           <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-2">
             <div className="text-xs font-medium text-zinc-400 uppercase tracking-wide">
-              Gefundene HEOS-Geräte
+              {h.discoveredDevices}
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {discovered.map((dev) => (
@@ -132,7 +134,7 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
                       {dev.modelName} · <span className="font-mono">{dev.ip}</span>
                     </div>
                   </div>
-                  <span className="text-xs font-semibold text-rose-400">Übernehmen</span>
+                  <span className="text-xs font-semibold text-rose-400">{h.apply}</span>
                 </button>
               ))}
             </div>
@@ -142,19 +144,17 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
         {/* IP & Port */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-              Receiver IP-Adresse
-            </label>
+            <label className="block text-xs font-medium text-zinc-300 mb-1.5">{h.receiverIp}</label>
             <input
               type="text"
               value={host}
               onChange={(e) => setHost(e.target.value)}
-              placeholder="z. B. 192.168.1.50"
+              placeholder={h.receiverIpPlaceholder}
               className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 focus:border-rose-500 focus:outline-none"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1.5">TCP-Port</label>
+            <label className="block text-xs font-medium text-zinc-300 mb-1.5">{h.tcpPort}</label>
             <input
               type="number"
               value={port}
@@ -167,16 +167,14 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
         {/* Player Dropdown */}
         <div>
           <div className="flex items-center justify-between mb-1.5">
-            <label className="block text-xs font-medium text-zinc-300">
-              HEOS-Player (PID)
-            </label>
+            <label className="block text-xs font-medium text-zinc-300">{h.playerPid}</label>
             <button
               onClick={() => void handleRefreshPlayers()}
               disabled={refreshingPlayers || status.heos.status !== 'connected'}
               className="inline-flex items-center gap-1.5 text-xs text-rose-400 hover:text-rose-300 disabled:opacity-40"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshingPlayers ? 'animate-spin' : ''}`} />
-              Player abrufen
+              {h.fetchPlayers}
             </button>
           </div>
           <select
@@ -184,7 +182,7 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
             onChange={(e) => setPlayerPid(e.target.value)}
             className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm text-zinc-100 focus:border-rose-500 focus:outline-none"
           >
-            <option value="">— Bitte Player auswählen —</option>
+            <option value="">{h.selectPlayerPlaceholder}</option>
             {status.heos.players.map((p) => (
               <option key={p.pid} value={String(p.pid)}>
                 {p.name} ({p.model} · PID {p.pid})
@@ -192,7 +190,7 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
             ))}
             {playerPid && !status.heos.players.some((p) => String(p.pid) === playerPid) && (
               <option value={playerPid}>
-                {config.heos.playerName || 'Gespeicherter Player'} (PID {playerPid})
+                {config.heos.playerName || h.savedPlayer} (PID {playerPid})
               </option>
             )}
           </select>
@@ -202,10 +200,8 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 pt-2 border-t border-zinc-800">
           <label className="flex items-start justify-between gap-4 rounded-xl border border-zinc-800 bg-zinc-950 p-4 cursor-pointer">
             <div>
-              <div className="text-sm font-medium text-zinc-100">Lautstärke-Synchronisation</div>
-              <div className="text-xs text-zinc-400 mt-0.5">
-                Bidirektionale Synchronisation zwischen YouTube Music App und Denon AVR.
-              </div>
+              <div className="text-sm font-medium text-zinc-100">{h.volumeSyncTitle}</div>
+              <div className="text-xs text-zinc-400 mt-0.5">{h.volumeSyncDesc}</div>
             </div>
             <input
               type="checkbox"
@@ -216,12 +212,8 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
           </label>
 
           <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4">
-            <label className="block text-sm font-medium text-zinc-100">
-              Idle-Timeout (Minuten)
-            </label>
-            <p className="text-xs text-zinc-400 mt-0.5 mb-2">
-              Beendet den Continuous-Stream bei Pause/Leerlauf für Receiver-Standby (0 = aus).
-            </p>
+            <label className="block text-sm font-medium text-zinc-100">{h.idleTimeoutTitle}</label>
+            <p className="text-xs text-zinc-400 mt-0.5 mb-2">{h.idleTimeoutDesc}</p>
             <input
               type="number"
               min={0}
@@ -240,7 +232,7 @@ export function HeosConfig({ config, status, onConfigSaved, onNotify }: Props) {
             className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-rose-500 disabled:opacity-50 transition"
           >
             <Save className="h-4 w-4" />
-            {saving ? 'Speichere...' : 'HEOS-Einstellungen speichern'}
+            {saving ? h.saving : h.saveButton}
           </button>
         </div>
       </div>
