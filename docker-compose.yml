@@ -16,7 +16,7 @@ services:
 
     environment:
       # Initial-Defaults (können später in der Web-UI angepasst werden)
-      - PORT=8080
+      - PORT=9090
       - TZ=Europe/Berlin
       - LOG_LEVEL=info
       # Optional: Feste LAN-IP des Docker-Hosts (z. B. 192.168.1.10), falls die
