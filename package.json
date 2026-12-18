@@ -5,6 +5,7 @@
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
+    "postinstall": "node scripts/patch-yt-cast-receiver.mjs",
     "dev": "tsx watch src/index.ts",
     "build:server": "tsc -p tsconfig.json",
     "build:web": "npm --prefix web run build",

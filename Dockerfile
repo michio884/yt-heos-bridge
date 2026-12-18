@@ -5,8 +5,9 @@ FROM node:22-slim AS builder
 
 WORKDIR /app
 
-# Install backend dependencies
+# Install backend dependencies (including postinstall patch for yt-cast-receiver)
 COPY package.json package-lock.json* ./
+COPY scripts ./scripts
 RUN npm install
 
 # Install frontend dependencies
