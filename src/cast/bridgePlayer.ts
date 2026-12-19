@@ -216,6 +216,10 @@ export class BridgePlayer extends Player {
         // Stream timed out or disconnected during pause — reconnect HEOS seamlessly
         const pid = this.requireHeosTarget();
         if (pid === null) return false;
+        // Refresh track URL if older than 30 minutes
+        if (Date.now() - this.currentTrack.resolvedAt > 30 * 60 * 1000) {
+          this.currentTrack = await this.audioPipeline.ytdlp.resolveTrack(this.currentTrack.videoId, true);
+        }
         const { streamUrl } = this.audioPipeline.startTrack(this.currentTrack, this.positionBase);
         if (streamUrl) {
           this.lastPlayStreamSentAt = Date.now();
@@ -374,7 +378,8 @@ export class BridgePlayer extends Player {
 
   async handleExternalHeosStateChange(state: HeosPlayState): Promise<void> {
     const now = Date.now();
-    if (now - this.lastPlayStreamSentAt < 4000 || now - this.lastOwnStateWriteAt < 1500) {
+    // Allow 12s grace period after play_stream so Denon AVR can wake up from Standby
+    if (now - this.lastPlayStreamSentAt < 12000 || now - this.lastOwnStateWriteAt < 1500) {
       return;
     }
 
@@ -392,7 +397,7 @@ export class BridgePlayer extends Player {
 
   private async handleStreamClientDisconnected(): Promise<void> {
     if (this.playState !== 'playing') return;
-    if (Date.now() - this.lastPlayStreamSentAt < 4000) return;
+    if (Date.now() - this.lastPlayStreamSentAt < 12000) return;
 
     this.appLogger.info(
       'Player',

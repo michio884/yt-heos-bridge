@@ -94,8 +94,6 @@ export class StandardStream extends EventEmitter {
       '-hide_banner',
       '-loglevel',
       'warning',
-      '-threads',
-      '1',
       '-reconnect',
       '1',
       '-reconnect_streamed',
@@ -109,8 +107,9 @@ export class StandardStream extends EventEmitter {
     }
 
     if (session.track.httpHeaders) {
+      const ignored = new Set(['user-agent', 'accept-encoding', 'host', 'connection', 'content-length']);
       const headerLines = Object.entries(session.track.httpHeaders)
-        .filter(([k, v]) => k.toLowerCase() !== 'user-agent' && typeof v === 'string' && v.length > 0)
+        .filter(([k, v]) => !ignored.has(k.toLowerCase()) && typeof v === 'string' && v.length > 0)
         .map(([k, v]) => `${k}: ${v}`);
       if (headerLines.length > 0) {
         args.push('-headers', headerLines.join('\r\n') + '\r\n');
@@ -125,6 +124,8 @@ export class StandardStream extends EventEmitter {
       '-i',
       session.track.streamUrl,
       '-vn',
+      '-threads',
+      '1',
       '-ar',
       '44100',
       '-ac',

@@ -23,10 +23,18 @@ const LOW_WATER_BYTES = PCM_BYTES_PER_SECOND * 1; // 1s PCM buffer
 
 type MixerState = 'idle' | 'playing' | 'paused';
 
+const IGNORED_FFMPEG_HEADERS = new Set([
+  'user-agent',
+  'accept-encoding',
+  'host',
+  'connection',
+  'content-length',
+]);
+
 function buildFfmpegHeaderArg(headers?: Record<string, string>): string | null {
   if (!headers) return null;
   const lines = Object.entries(headers)
-    .filter(([k, v]) => k.toLowerCase() !== 'user-agent' && typeof v === 'string' && v.length > 0)
+    .filter(([k, v]) => !IGNORED_FFMPEG_HEADERS.has(k.toLowerCase()) && typeof v === 'string' && v.length > 0)
     .map(([k, v]) => `${k}: ${v}`);
   if (lines.length === 0) return null;
   return lines.join('\r\n') + '\r\n';
@@ -143,8 +151,6 @@ export class ContinuousStream extends EventEmitter {
       '-hide_banner',
       '-loglevel',
       'warning',
-      '-threads',
-      '1',
       '-reconnect',
       '1',
       '-reconnect_streamed',
@@ -247,8 +253,6 @@ export class ContinuousStream extends EventEmitter {
       '-hide_banner',
       '-loglevel',
       'warning',
-      '-threads',
-      '1',
       '-i',
       'pipe:0',
     ];
@@ -435,8 +439,6 @@ export class ContinuousStream extends EventEmitter {
       '-hide_banner',
       '-loglevel',
       'warning',
-      '-threads',
-      '1',
       '-f',
       's16le',
       '-ar',
@@ -445,12 +447,15 @@ export class ContinuousStream extends EventEmitter {
       String(PCM_CHANNELS),
       '-i',
       'pipe:0',
+      '-threads',
+      '1',
       ...profile.ffmpegArgs,
       'pipe:1',
     ];
 
     const encoder = spawn('ffmpeg', encoderArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
     this.encoder = encoder;
+    const encoderStderr: string[] = [];
 
     res.status(200);
     encoder.stdout.pipe(res);
@@ -462,6 +467,8 @@ export class ContinuousStream extends EventEmitter {
     encoder.stderr.on('data', (chunk: Buffer) => {
       const msg = chunk.toString('utf-8').trim();
       if (msg) {
+        encoderStderr.push(msg);
+        if (encoderStderr.length > 6) encoderStderr.shift();
         this.logger.debug('ffmpeg/Encoder', msg);
       }
     });
@@ -474,7 +481,14 @@ export class ContinuousStream extends EventEmitter {
     });
 
     encoder.on('close', (code) => {
-      this.logger.debug('Audio/Continuous', `Encoder beendet (Code ${code})`);
+      if (code !== 0 && code !== null && this.encoder === encoder) {
+        this.logger.error(
+          'Audio/Continuous',
+          `Encoder unerwartet beendet (Code ${code}): ${encoderStderr.join(' | ')}`,
+        );
+      } else {
+        this.logger.debug('Audio/Continuous', `Encoder beendet (Code ${code})`);
+      }
       if (this.encoder === encoder) {
         this.encoder = null;
       }

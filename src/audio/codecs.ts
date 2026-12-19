@@ -12,8 +12,8 @@ export const PCM_SAMPLE_RATE = 44100;
 export const PCM_CHANNELS = 2;
 export const PCM_BYTES_PER_SAMPLE = 2; // s16le
 export const PCM_BYTES_PER_SECOND = PCM_SAMPLE_RATE * PCM_CHANNELS * PCM_BYTES_PER_SAMPLE; // 176400
-export const PCM_TICK_MS = 100;
-export const PCM_CHUNK_BYTES = (PCM_BYTES_PER_SECOND * PCM_TICK_MS) / 1000; // 17640
+export const PCM_TICK_MS = 40;
+export const PCM_CHUNK_BYTES = (PCM_BYTES_PER_SECOND * PCM_TICK_MS) / 1000; // 7056
 
 export const CODEC_PROFILES: Record<AudioCodec, CodecProfile> = {
   flac: {
