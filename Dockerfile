@@ -52,7 +52,6 @@ RUN mkdir -p /data/bin
 VOLUME ["/data"]
 
 ENV NODE_ENV=production \
-    NODE_OPTIONS="--max-old-space-size=192" \
     MALLOC_ARENA_MAX=2 \
     DATA_DIR=/data \
     PORT=9090 \

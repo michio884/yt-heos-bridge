@@ -36,7 +36,7 @@ export function LiveLogs({ logs, onClearLocal }: Props) {
   });
   const [search, setSearch] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const filtered = logs.filter((entry) => {
     if (!enabledLevels[entry.level]) return false;
@@ -50,8 +50,8 @@ export function LiveLogs({ logs, onClearLocal }: Props) {
   });
 
   useEffect(() => {
-    if (autoScroll) {
-      bottomRef.current?.scrollIntoView({ behavior: 'auto' });
+    if (autoScroll && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
     }
   }, [filtered.length, autoScroll]);
 
@@ -119,7 +119,10 @@ export function LiveLogs({ logs, onClearLocal }: Props) {
         </div>
       </div>
 
-      <div className="h-[480px] overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs leading-relaxed">
+      <div
+        ref={scrollContainerRef}
+        className="h-[480px] overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs leading-relaxed"
+      >
         {filtered.length === 0 ? (
           <div className="flex h-full items-center justify-center text-zinc-600">{l.empty}</div>
         ) : (
@@ -138,7 +141,6 @@ export function LiveLogs({ logs, onClearLocal }: Props) {
                 <span className="break-all text-zinc-200">{entry.message}</span>
               </div>
             ))}
-            <div ref={bottomRef} />
           </div>
         )}
       </div>
